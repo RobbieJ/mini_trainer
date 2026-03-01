@@ -213,18 +213,22 @@ class TestWrapFSDP2:
 class TestSetupModel:
     """Test suite for model setup."""
 
+    @patch.dict(os.environ, {"TESTING": "true"})
     @patch("transformers.AutoTokenizer.from_pretrained")
-    @patch("transformers.AutoModelForCausalLM.from_pretrained")
+    @patch("mini_trainer.setup_model_for_training.get_model_class_from_config")
     @patch("transformers.AutoConfig.from_pretrained")
     @patch("mini_trainer.setup_model_for_training.align_model_and_tokenizer")
-    def test_setup_model_standard(self, mock_align, auto_config, mock_model_cls, mock_tokenizer_cls):
+    def test_setup_model_standard(self, mock_align, auto_config, mock_get_model_class, mock_tokenizer_cls):
         """Test standard model setup without special features."""
         mock_tokenizer = MagicMock()
         mock_tokenizer_cls.return_value = mock_tokenizer
 
         mock_model = MagicMock()
         mock_model.__class__.__name__ = "LlamaForCausalLM"
-        mock_model_cls.return_value = mock_model
+
+        mock_model_cls = MagicMock()
+        mock_model_cls.from_pretrained.return_value = mock_model
+        mock_get_model_class.return_value = mock_model_cls
         mock_align.return_value = mock_model
 
         with patch("mini_trainer.setup_model_for_training.log_rank_0"):
@@ -236,8 +240,50 @@ class TestSetupModel:
             )
 
         assert result == mock_model
-        mock_model_cls.assert_called_once()
+        mock_model_cls.from_pretrained.assert_called_once()
         mock_align.assert_called_once_with(mock_model, mock_tokenizer)
+
+    @patch.dict(os.environ, {"TESTING": "true"})
+    @patch("transformers.AutoTokenizer.from_pretrained")
+    @patch("mini_trainer.setup_model_for_training.get_model_class_from_config")
+    @patch("transformers.AutoConfig.from_pretrained")
+    @patch("mini_trainer.setup_model_for_training.align_model_and_tokenizer")
+    def test_setup_model_trust_remote_code_passthrough(
+        self, mock_align, mock_auto_config, mock_get_model_class, mock_tokenizer_cls
+    ):
+        """Test trust_remote_code flows to config/tokenizer/model-class resolution."""
+        mock_tokenizer = MagicMock()
+        mock_tokenizer_cls.return_value = mock_tokenizer
+
+        mock_model = MagicMock()
+        mock_model.__class__.__name__ = "LlamaForCausalLM"
+
+        mock_model_cls = MagicMock()
+        mock_model_cls.from_pretrained.return_value = mock_model
+        mock_get_model_class.return_value = mock_model_cls
+        mock_align.return_value = mock_model
+
+        with patch("mini_trainer.setup_model_for_training.log_rank_0"):
+            setup_model(
+                model_name_or_path="meta-llama/Llama-2-7b",
+                use_liger_kernels=False,
+                osft=False,
+                trust_remote_code=True,
+                local_rank=0,
+            )
+
+        assert mock_auto_config.call_count >= 1
+        for call in mock_auto_config.call_args_list:
+            assert call.args == ("meta-llama/Llama-2-7b",)
+            assert call.kwargs == {"trust_remote_code": True}
+        mock_tokenizer_cls.assert_called_once_with(
+            "meta-llama/Llama-2-7b",
+            trust_remote_code=True,
+        )
+        mock_get_model_class.assert_called_once_with(
+            model_name_or_path="meta-llama/Llama-2-7b",
+            trust_remote_code=True,
+        )
 
 
 class TestSetupTrainingComponents:
@@ -374,12 +420,13 @@ class TestIntegration:
     @patch("mini_trainer.setup_model_for_training.log_rank_0")
     @patch("mini_trainer.setup_model_for_training.wrap_fsdp2")
     @patch("transformers.AutoConfig.from_pretrained")
-    @patch("transformers.AutoModelForCausalLM.from_pretrained")
+    @patch("mini_trainer.setup_model_for_training.get_model_class_from_config")
     @patch("transformers.AutoTokenizer.from_pretrained")
+    @patch.dict(os.environ, {"TESTING": "true"})
     def test_end_to_end_mock(
         self,
         mock_tok,
-        mock_model_cls,
+        mock_get_model_class,
         mock_config,
         mock_wrap,
         mock_log,
@@ -399,7 +446,9 @@ class TestIntegration:
         mock_model.config = MagicMock()
         mock_model.config.vocab_size = 32000
         mock_model.parameters = MagicMock(return_value=[MagicMock()])
-        mock_model_cls.return_value = mock_model
+        mock_model_cls = MagicMock()
+        mock_model_cls.from_pretrained.return_value = mock_model
+        mock_get_model_class.return_value = mock_model_cls
         mock_wrap.return_value = mock_model
 
         # Setup optimizer and scheduler mocks

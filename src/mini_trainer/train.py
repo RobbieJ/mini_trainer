@@ -104,6 +104,7 @@ def save_model(
     output_dir: str,
     model_name_or_path: str,
     suffix: str | None = None,
+    trust_remote_code: bool = False,
 ):
     """
     Save the given FSDP Model as a checkpoint in HF Format.
@@ -114,6 +115,7 @@ def save_model(
         output_dir (str): The directory to save the model.
         model_name_or_path (str): The model name or path.
         suffix (str | None): Optional suffix to add to the checkpoint directory name.
+        trust_remote_code (bool): Whether tokenizer loading may execute remote model code.
     """
     from huggingface_hub import split_torch_state_dict_into_shards
     from safetensors.torch import save_file
@@ -251,7 +253,7 @@ def save_model(
             # Standard config save for non-GPT-OSS models
             inner.config.to_json_file(os.path.join(save_directory, "config.json"))
 
-        tokenizer = AutoTokenizer.from_pretrained(model_name_or_path)
+        tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, trust_remote_code=trust_remote_code)
         tokenizer.save_pretrained(save_directory)
 
     if get_node_rank() != 0:
@@ -656,6 +658,7 @@ def train(
     train_dtype: torch.dtype = torch.float32,
     save_best_val_loss: bool = False,
     val_loss_improvement_threshold: float = 0.0,
+    trust_remote_code: bool = False,
     use_wandb: bool = False,
     use_mlflow: bool = False,
     val_data_loader: torch.utils.data.DataLoader | None = None,
@@ -685,6 +688,7 @@ def train(
         checkpoint_at_epoch (bool, optional): Whether to save checkpoints at epoch end. Defaults to False.
         save_final_checkpoint (bool, optional): Whether to save a final checkpoint at training end. Defaults to False.
         train_dtype (torch.dtype, optional): Dtype for training computations. Defaults to torch.float32.
+        trust_remote_code (bool, optional): Whether model/tokenizer loading may execute remote model code. Defaults to False.
         use_wandb (bool, optional): Whether to use wandb for logging. Defaults to False.
         save_best_val_loss (bool, optional): Whether to save checkpoints when validation loss improves. Defaults to False.
         val_loss_improvement_threshold (float, optional): Minimum validation loss improvement required to trigger a save. Defaults to 0.0 (any improvement).
@@ -855,7 +859,13 @@ def train(
             if checkpointer.should_save_checkpoint(
                 save_type="min_samples", accumulated_samples=total_samples_accumulated
             ):
-                save_model(model, total_samples_accumulated, output_dir, model_name_or_path)
+                save_model(
+                    model,
+                    total_samples_accumulated,
+                    output_dir,
+                    model_name_or_path,
+                    trust_remote_code=trust_remote_code,
+                )
                 checkpointer.record_save("min_samples", total_samples_accumulated)
 
             # Check for best validation loss saving after validation runs
@@ -870,6 +880,7 @@ def train(
                     output_dir,
                     model_name_or_path,
                     suffix="best_val_loss",
+                    trust_remote_code=trust_remote_code,
                 )
                 checkpointer.record_save("best_val_loss", total_samples_accumulated, last_validation_loss)
 
@@ -897,7 +908,13 @@ def train(
             accumulated_samples=total_samples_accumulated,
             end_of_epoch=True,
         ):
-            save_model(model, total_samples_accumulated, output_dir, model_name_or_path)
+            save_model(
+                model,
+                total_samples_accumulated,
+                output_dir,
+                model_name_or_path,
+                trust_remote_code=trust_remote_code,
+            )
             checkpointer.record_save("epoch", total_samples_accumulated)
 
     torch.distributed.barrier()
@@ -907,7 +924,13 @@ def train(
         accumulated_samples=total_samples_accumulated,
         end_of_training=True,
     ):
-        save_model(model, total_samples_accumulated, output_dir, model_name_or_path)
+        save_model(
+            model,
+            total_samples_accumulated,
+            output_dir,
+            model_name_or_path,
+            trust_remote_code=trust_remote_code,
+        )
         checkpointer.record_save("final", total_samples_accumulated)
 
 
@@ -982,6 +1005,10 @@ def main(
     beta2: Annotated[float, Option(help="AdamW beta2 parameter (RMSprop coefficient)")] = 0.95,
     eps: Annotated[float, Option(help="AdamW epsilon for numerical stability")] = 1e-8,
     weight_decay: Annotated[float, Option(help="AdamW weight decay (L2 penalty)")] = 0.0,
+    trust_remote_code: Annotated[
+        bool,
+        Option(help="Whether to allow loading model code from remote repositories."),
+    ] = False,
     use_liger_kernels: Annotated[bool, Option(help="Whether to use Liger kernels")] = False,
     osft: Annotated[bool, Option(help="Enable OSFT (Orthogonal Subspace Fine-Tuning)")] = False,
     osft_unfreeze_rank_ratio: Annotated[
@@ -1142,6 +1169,7 @@ def main(
             "num_warmup_steps": num_warmup_steps,
             "lr_scheduler": lr_scheduler,
             "seed": seed,
+            "trust_remote_code": trust_remote_code,
             "use_liger_kernels": use_liger_kernels,
             "osft": osft,
             "osft_unfreeze_rank_ratio": osft_unfreeze_rank_ratio,
@@ -1225,6 +1253,7 @@ def main(
         model_name_or_path=model_name_or_path,
         save_dtype=save_dtype,
         train_dtype=train_dtype_torch,
+        trust_remote_code=trust_remote_code,
         use_liger_kernels=use_liger_kernels,
         osft=osft,
         local_rank=local_rank,
@@ -1301,6 +1330,7 @@ def main(
         train_dtype=train_dtype_torch,
         save_best_val_loss=save_best_val_loss,
         val_loss_improvement_threshold=val_loss_improvement_threshold,
+        trust_remote_code=trust_remote_code,
         use_wandb=use_wandb,
         use_mlflow=use_mlflow,
         val_data_loader=val_data_loader,

@@ -12,9 +12,15 @@ import torch.distributed as dist
 from rich.logging import RichHandler
 from torch.distributed import is_initialized
 from transformers import AutoConfig
-from transformers.models.auto import MODEL_FOR_CAUSAL_LM_MAPPING
+from transformers.models import auto as auto_models
 
 _CONTROL_PROCESS_GROUP = None
+_MODEL_CLASS_MAPPING_NAMES = (
+    "MODEL_FOR_CAUSAL_LM_MAPPING",
+    "MODEL_FOR_SEQ_TO_SEQ_CAUSAL_LM_MAPPING",
+    "MODEL_FOR_VISION_2_SEQ_MAPPING",
+    "MODEL_FOR_IMAGE_TEXT_TO_TEXT_MAPPING",
+)
 
 
 def get_control_process_group():
@@ -138,17 +144,24 @@ def init_distributed_environment():
     torch.distributed.barrier()
 
 
-def get_model_class_from_config(model_path):
-    """Get the actual model class (not just the name) from a pretrained path."""
-    # get the model class from config
-    # TODO: make the `trust_remote_code` setting configurable somehow
-    config = AutoConfig.from_pretrained(model_path, trust_remote_code=True)
-    mapping = MODEL_FOR_CAUSAL_LM_MAPPING
-
+def get_model_class_from_config(model_path: str, trust_remote_code: bool = False):
+    """Get the concrete model class from a pretrained config."""
+    config = AutoConfig.from_pretrained(model_path, trust_remote_code=trust_remote_code)
     config_class = config.__class__
-    if config_class not in mapping:
-        raise ValueError(f"Model class {config_class} not found in mapping {mapping}")
-    return mapping[config_class]
+
+    checked_mappings = []
+    for mapping_name in _MODEL_CLASS_MAPPING_NAMES:
+        mapping = getattr(auto_models, mapping_name, None)
+        if mapping is None:
+            continue
+        checked_mappings.append(mapping_name)
+        if config_class in mapping:
+            return mapping[config_class]
+
+    checked = ", ".join(checked_mappings) if checked_mappings else "none"
+    raise ValueError(
+        f"Model config class {config_class.__name__} is not supported by the available model mappings ({checked})."
+    )
 
 
 def destroy_distributed_environment():

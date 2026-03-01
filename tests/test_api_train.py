@@ -62,6 +62,7 @@ class TestDataclasses:
         assert args.num_warmup_steps == 0
         assert args.lr_scheduler == "cosine"
         assert args.seed == 42
+        assert args.trust_remote_code is False
         assert args.use_liger_kernels is False
         assert args.osft is False
         assert args.output_dir == "./output"
@@ -395,6 +396,7 @@ class TestRunTraining:
                 lr_scheduler="cosine",
                 seed=123,
                 output_dir=tmpdir,
+                trust_remote_code=True,
                 use_liger_kernels=True,
                 osft=True,
                 osft_unfreeze_rank_ratio=0.5,
@@ -432,6 +434,7 @@ class TestRunTraining:
             assert f"--output-dir={tmpdir}" in command
             # min_samples_per_checkpoint=5000 should be in the command
             assert "--min-samples-per-checkpoint=5000" in command
+            assert "--trust-remote-code" in command
             assert "--use-liger-kernels" in command
             assert "--osft" in command
             assert "--osft-unfreeze-rank-ratio=0.5" in command
@@ -467,6 +470,7 @@ class TestRunTraining:
             _, command = call_args[0]
             assert "--osft" not in command
             assert "--osft-unfreeze-rank-ratio" not in " ".join(command)
+            assert "--trust-remote-code" not in command
 
             # Reset mock for next test
             mock_popen_class.reset_mock()

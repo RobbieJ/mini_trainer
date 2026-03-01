@@ -8,6 +8,7 @@ Tests validate:
 4. Integration with setup_model
 """
 
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -757,6 +758,7 @@ class TestOSFTModelCreation:
 class TestSetupModelIntegration:
     """Test integration of OSFT options with setup_model function."""
 
+    @patch.dict(os.environ, {"TESTING": "true"})
     @patch("mini_trainer.setup_model_for_training.log_rank_0")
     @patch("transformers.AutoConfig")
     @patch("mini_trainer.setup_model_for_training.get_model_class_from_config")

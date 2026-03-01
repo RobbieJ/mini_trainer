@@ -1,5 +1,6 @@
 """Tests for OSFT dtype functionality and parameter propagation."""
 
+import os
 import tempfile
 from unittest.mock import MagicMock, patch
 
@@ -199,6 +200,7 @@ class TestOSFTModelDtypeIntegration:
             # Should use model's output_dtype
             assert reconstructed.dtype == torch.bfloat16
 
+    @patch.dict(os.environ, {"TESTING": "true"})
     @patch("mini_trainer.setup_model_for_training.create_osft_model_class")
     @patch("mini_trainer.setup_model_for_training.align_model_and_tokenizer")
     @patch("torch.distributed.is_initialized", return_value=False)

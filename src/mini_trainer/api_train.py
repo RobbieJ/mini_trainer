@@ -180,6 +180,9 @@ def run_training(torch_args: TorchrunArgs, train_args: TrainingArgs) -> None:
         command.append(f"--min-samples-per-checkpoint={train_args.min_samples_per_checkpoint}")
 
     # Add optional boolean flags
+    if train_args.trust_remote_code:
+        command.append("--trust-remote-code")
+
     if train_args.use_liger_kernels:
         command.append("--use-liger-kernels")
 

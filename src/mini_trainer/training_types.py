@@ -97,6 +97,10 @@ class TrainingArgs:
     weight_decay: float = field(default=0.0, metadata={"help": "Weight decay (L2 penalty) for AdamW optimizer."})
 
     # Model configuration
+    trust_remote_code: bool = field(
+        default=False,
+        metadata={"help": "Whether to allow loading custom model code from remote repositories."},
+    )
     use_liger_kernels: bool = field(default=False, metadata={"help": "Whether to use Liger kernels."})
     osft: bool = field(
         default=False,

@@ -623,7 +623,11 @@ def align_model_and_tokenizer(model, tokenizer):
     return model
 
 
-def get_model_save_dtype(save_dtype: str | torch.dtype | None, model_name_or_path: str) -> torch.dtype:
+def get_model_save_dtype(
+    save_dtype: str | torch.dtype | None,
+    model_name_or_path: str,
+    trust_remote_code: bool = False,
+) -> torch.dtype:
     """
     Given an HF model reference and an optional user-provided save_dtype, returns the PyTorch data type that it should
     be saved in.
@@ -637,6 +641,7 @@ def get_model_save_dtype(save_dtype: str | torch.dtype | None, model_name_or_pat
     Args:
         save_dtype (str | None): The dtype we should be saving the model as.
         model_name_or_path (str): The name or path of the model to load.
+        trust_remote_code (bool): Whether config loading may execute remote model code.
     Returns:
         The PyTorch data type that the model should be saved in.
 
@@ -655,7 +660,7 @@ def get_model_save_dtype(save_dtype: str | torch.dtype | None, model_name_or_pat
     # FSDP2 requires us to load the model in FP32 to begin with for the
     # correct mixed-precision settings. So to circumvent this, we load the
     # original model's config separately
-    original_config = AutoConfig.from_pretrained(model_name_or_path)
+    original_config = AutoConfig.from_pretrained(model_name_or_path, trust_remote_code=trust_remote_code)
     original_dtype = getattr(original_config, "torch_dtype", None)
 
     # HF models return a torch.dtype from this field, but docs mark it as an optional string
@@ -698,6 +703,7 @@ def setup_osft_model_distributed(
     base_model_args: dict,
     tokenizer,
     rank: int,
+    trust_remote_code: bool = False,
     osft_rank_ratio=None,
     osft_target_patterns=None,
     osft_upcast_dtype=torch.float32,
@@ -736,7 +742,10 @@ def setup_osft_model_distributed(
     osft_kwargs = _build_osft_kwargs(osft_rank_ratio, osft_target_patterns)
 
     # Determine the actual model class and config
-    actual_model_class = get_model_class_from_config(model_name_or_path)
+    actual_model_class = get_model_class_from_config(
+        model_name_or_path,
+        trust_remote_code=trust_remote_code,
+    )
 
     # Create OSFT model class and load model
     osft_cls = create_osft_model_class(actual_model_class)
@@ -867,6 +876,7 @@ def setup_model(
     local_rank: int = 0,
     save_dtype: str | torch.dtype | None = None,
     train_dtype: torch.dtype = torch.float32,
+    trust_remote_code: bool = False,
     osft_upcast_dtype: torch.dtype = torch.float32,
     osft_output_dtype: torch.dtype | None = None,
     osft_rank_ratio: float | None = None,
@@ -876,10 +886,11 @@ def setup_model(
     base_model_args = {
         "pretrained_model_name_or_path": model_name_or_path,
         "torch_dtype": train_dtype,  # Ensure models are loaded in the training dtype
+        "trust_remote_code": trust_remote_code,
     }
 
     # Get model config to check for GPT-OSS and set appropriate configurations
-    model_config = AutoConfig.from_pretrained(model_name_or_path)
+    model_config = AutoConfig.from_pretrained(model_name_or_path, trust_remote_code=trust_remote_code)
     is_gpt_oss = is_gpt_oss_model(model_config)
 
     # Set up quantization config for GPT-OSS models
@@ -912,11 +923,14 @@ def setup_model(
         else:
             raise e
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name_or_path)
+    tokenizer = AutoTokenizer.from_pretrained(model_name_or_path, trust_remote_code=trust_remote_code)
 
-    # patch both loss functions, since models will use the regular HF
-    # cross-entropy functions when in eval mode
-    from transformers import AutoModelForCausalLM
+    # Resolve the concrete model class from config so non-causal architectures
+    # (e.g., Mistral3ForConditionalGeneration) can be loaded directly.
+    ModelClass = get_model_class_from_config(
+        model_name_or_path=model_name_or_path,
+        trust_remote_code=trust_remote_code,
+    )
 
     from mini_trainer.none_reduction_losses import (
         hf_fixed_cross_entropy_none_reduction,
@@ -930,10 +944,13 @@ def setup_model(
         "transformers.loss.loss_utils.fixed_cross_entropy",
         hf_fixed_cross_entropy_none_reduction,
     )
-    ModelClass = AutoModelForCausalLM
-
     # ensures liger is available when requested
     if use_liger_kernels:
+        if "CausalLM" not in ModelClass.__name__:
+            raise ValueError(
+                f"Liger kernels currently require a CausalLM architecture, but resolved class was '{ModelClass.__name__}'. "
+                "Disable `use_liger_kernels` for this model."
+            )
         try:
             from liger_kernel.transformers import AutoLigerKernelForCausalLM
         except ImportError as e:
@@ -1004,6 +1021,7 @@ def setup_model(
                 base_model_args=base_model_args,
                 tokenizer=tokenizer,
                 rank=local_rank,
+                trust_remote_code=trust_remote_code,
                 osft_rank_ratio=osft_rank_ratio,
                 osft_target_patterns=osft_target_patterns,
                 osft_upcast_dtype=osft_upcast_dtype,
@@ -1011,7 +1029,10 @@ def setup_model(
             )
         else:
             # non-distributed path: direct OSFT model creation
-            actual_model_class = get_model_class_from_config(model_name_or_path)
+            actual_model_class = get_model_class_from_config(
+                model_name_or_path=model_name_or_path,
+                trust_remote_code=trust_remote_code,
+            )
             osft_cls = create_osft_model_class(actual_model_class)
 
             # prepare kwargs for OSFT loading
@@ -1042,7 +1063,11 @@ def setup_model(
     model = load_osft_model() if osft else load_standard_model()
 
     # here we handle configuring the save_dtype
-    model.config.torch_dtype = get_model_save_dtype(save_dtype, model_name_or_path)
+    model.config.torch_dtype = get_model_save_dtype(
+        save_dtype,
+        model_name_or_path,
+        trust_remote_code=trust_remote_code,
+    )
     if not model.config.torch_dtype:
         raise ValueError("error: model does not have a `torch_dtype` setting, cannot save model in this dtype")
 
@@ -1070,6 +1095,7 @@ def setup_model(
     # List of supported architectures
     if class_name not in [
         "MistralForCausalLM",
+        "Mistral3ForConditionalGeneration",
         "GPTDolomiteForCausalLM",
         "LlamaForCausalLM",
         "Starcoder2ForCausalLM",
